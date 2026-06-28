@@ -1,0 +1,8 @@
+# HACKATHON2026 yolo_node parameters
+
+image_topic: /camera/image/compressed
+model_path: models/yolo/best.pt
+confidence_threshold: 0.50
+image_size: 640
+skip_frame: 3
+fallback_color_detection: true

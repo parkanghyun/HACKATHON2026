@@ -1,0 +1,5 @@
+red_light
+green_light
+obstacle
+left_sign
+right_sign

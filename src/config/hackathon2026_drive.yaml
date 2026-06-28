@@ -1,0 +1,29 @@
+# HACKATHON2026 drive_node parameters
+# 카메라/모터 하드웨어 기본값은 official src/config/vehicle_config.yaml과 함께 사용합니다.
+
+image_topic: /camera/image/compressed
+
+base_speed: 0.18
+lost_lane_speed: 0.0
+steering_kp: 0.75
+max_steering: 0.70
+
+detection_timeout_sec: 1.0
+auto_hardcode_when_lane_lost: false
+debug_view: false
+
+lane:
+  roi_top_ratio: 0.55
+  min_area: 250
+  white_h_min: 0
+  white_h_max: 180
+  white_s_min: 0
+  white_s_max: 70
+  white_v_min: 170
+  white_v_max: 255
+  yellow_h_min: 15
+  yellow_h_max: 40
+  yellow_s_min: 80
+  yellow_s_max: 255
+  yellow_v_min: 80
+  yellow_v_max: 255
