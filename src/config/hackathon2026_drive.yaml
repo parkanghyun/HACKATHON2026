@@ -12,18 +12,56 @@ detection_timeout_sec: 1.0
 auto_hardcode_when_lane_lost: false
 debug_view: false
 
+# 차선 인식 파라미터 (lane_detection.py 가 params_dict['lane'] 로 받음)
+# HSV / roi_top_ratio / 사다리꼴 값은 lane_detection_tuning.py 로 맞춘 최종값을 넣을 것.
 lane:
   roi_top_ratio: 0.55
-  min_area: 250
+
+  # 사다리꼴 ROI (버드아이뷰 대신). 윗변 넓게(거의 화면 전체) 설정됨.
+  use_trapezoid: true
+  trap_top_left_ratio: 0.05
+  trap_top_right_ratio: 0.95
+  trap_bottom_left_ratio: 0.0
+  trap_bottom_right_ratio: 1.0
+
+  # 근거리 기준 밴드 (조향 안정)
+  ref_band_ratio: 0.28
+
+  # 흰색 차선 HSV
   white_h_min: 0
   white_h_max: 180
   white_s_min: 0
   white_s_max: 70
   white_v_min: 170
   white_v_max: 255
+
+  # 노란색 차선 HSV
   yellow_h_min: 15
   yellow_h_max: 40
   yellow_s_min: 80
   yellow_s_max: 255
   yellow_v_min: 80
   yellow_v_max: 255
+
+  # 슬라이딩 윈도우
+  n_windows: 12
+  window_margin_ratio: 0.09
+  window_margin_top_ratio: 0.05
+  min_pixels_recenter: 20
+  min_lane_pixels: 60
+  base_band_ratio: 0.35
+  base_min_strength: 20
+  prev_base_search_px: 90
+
+  # 도로 폭 / 가상 차선
+  default_lane_width_ratio: 0.55
+  min_lane_width_ratio: 0.25
+  max_lane_width_ratio: 0.95
+  lane_width_alpha: 0.15
+
+  # 시간 / 스무딩
+  hold_time_sec: 0.5
+  error_alpha: 0.35
+  center_alpha: 0.4
+  max_error_step: 0.15
+  poly_degree: 2

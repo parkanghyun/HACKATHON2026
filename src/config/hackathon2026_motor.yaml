@@ -1,7 +1,7 @@
 # HACKATHON2026 motor parameters
 # 처음 테스트는 반드시 dry_run: true로 시작하세요.
 
-dry_run: true
+dry_run: false
 
 # D-Racer official topst_utils.D3Racer 기본값
 # official control_node도 기본적으로 i2c_bus=3, pca9685_addr=0x40, steering=0, throttle=1 사용합니다.
