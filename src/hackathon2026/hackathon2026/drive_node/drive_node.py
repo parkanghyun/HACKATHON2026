@@ -20,6 +20,8 @@ HACKATHON2026 차량의 핵심 주행 노드입니다.
 
 from pathlib import Path
 from typing import Dict
+import time
+import math
 
 import cv2
 import numpy as np
@@ -42,6 +44,15 @@ from hackathon2026.drive_node.state_machine import (
 from hackathon2026.drive_node.mission_hardcode import HardcodedMission
 from hackathon2026.drive_node.motor_driver import MotorDriver, clamp
 
+# 조이스틱 비상정지(E-stop) 연동용. 워크스페이스에 joystick_msgs 가 없을 수도 있으므로
+# import 실패해도 라인주행 자체는 되도록 방어적으로 처리한다.
+try:
+    from joystick_msgs.msg import Joystick as JoystickMsg
+    _HAS_JOYSTICK_MSG = True
+except Exception:  # pragma: no cover - 패키지 미빌드 환경 대비
+    JoystickMsg = None
+    _HAS_JOYSTICK_MSG = False
+
 
 class DriveNode(Node):
     def __init__(self):
@@ -49,6 +60,12 @@ class DriveNode(Node):
 
         self.params_dict = self._load_yaml('hackathon2026_drive.yaml')
         self.motor_params = self._load_yaml('hackathon2026_motor.yaml')
+        # 수동주행(joystick/control_node)이 쓰는 캘리브레이션과 동일한 조향 트림을 사용.
+        # vehicle_config.yaml 의 STEER_TRIM 이 있으면 그것을 우선, 없으면 motor.yaml 값.
+        self.vehicle_config = self._load_yaml('vehicle_config.yaml')
+        steer_trim = float(self.motor_params.get('steer_trim', 0.0))
+        if self.vehicle_config.get('STEER_TRIM') is not None:
+            steer_trim = float(self.vehicle_config.get('STEER_TRIM'))
 
         qos = QoSProfile(
             reliability=ReliabilityPolicy.BEST_EFFORT,
@@ -67,21 +84,57 @@ class DriveNode(Node):
             logger=self.get_logger(),
             i2c_bus=int(self.motor_params.get('i2c_bus', 3)),
             pca9685_addr=int(self.motor_params.get('pca9685_addr', 0x40)),
-            steering_channel=int(self.motor_params.get('steering_channel', 0)),
-            throttle_channel=int(self.motor_params.get('throttle_channel', 1)),
-            steer_trim=float(self.motor_params.get('steer_trim', 0.0)),
+            steering_channel=int(self.motor_params.get('steering_channel', 1)),
+            throttle_channel=int(self.motor_params.get('throttle_channel', 0)),
+            steer_trim=steer_trim,
             invert_steering=bool(self.motor_params.get('invert_steering', False)),
             invert_throttle=bool(self.motor_params.get('invert_throttle', False)),
         )
 
-        self.base_speed = float(self.params_dict.get('base_speed', 0.18))
-        self.lost_lane_speed = float(self.params_dict.get('lost_lane_speed', 0.0))
+        # motor_test 와 동일 원리: 주행 스로틀을 motor.yaml 의 test_throttle 에서 직접 읽는다.
+        # (drive.yaml 의 base_speed 대신 -> motor_test 로 검증된 값 그대로 모터에 전달)
+        self.base_speed = float(self.motor_params.get('test_throttle', 0.06))
+        # 지그재그 탐색 속도: 주행 스로틀(base_speed) 기준. drive.yaml 로 배수 조절 가능(기본 1.0).
+        self.lost_lane_speed = self.base_speed * float(self.params_dict.get('lost_speed_ratio', 1.0))
+        # 차선 로스트 시: 멈추지 않고 지그재그(스윕)로 재탐색. 안전장치 다수.
+        self.lost_lane_recovery = bool(self.params_dict.get('lost_lane_recovery', True))
+        # 마지막 차선 쪽 스윕 진폭(0~1, max_steering 대비). 너무 크면 옆 차선 침범 위험.
+        self.lost_search_amp = float(self.params_dict.get('lost_search_amp', 0.35))
+        # 반대쪽 스윕은 이 비율만큼만(작게 -> 좌우 차선 뒤바뀜 방지)
+        self.lost_search_away_ratio = float(self.params_dict.get('lost_search_away_ratio', 0.4))
+        # 좌우 한 번 왕복하는 주기(초). 짧을수록 빨리 흔듦
+        self.lost_search_period_sec = float(self.params_dict.get('lost_search_period_sec', 1.2))
+        # 진폭 램프업 시간(초): 살짝 잃으면 작게, 오래 못 찾을수록 서서히 크게
+        self.lost_search_ramp_sec = float(self.params_dict.get('lost_search_ramp_sec', 0.6))
+        # 이 시간(초) 넘게 못 찾으면 완전 정지(안전)
+        self.lost_stop_timeout_sec = float(self.params_dict.get('lost_stop_timeout_sec', 2.5))
+        # [보완] 스윕을 '잃기 직전 조향' 중심으로 유지하는 비율(커브 따라가기)
+        self.lost_center_hold = float(self.params_dict.get('lost_center_hold', 0.6))
+        # [보완] 오래 못 찾을수록 스윕을 넓히되 이 값까지만(상한)
+        self.lost_search_max_amp = float(self.params_dict.get('lost_search_max_amp', 0.5))
+        # [보완] base_amp -> max_amp 로 넓히는 데 걸리는 시간(초)
+        self.lost_widen_sec = float(self.params_dict.get('lost_widen_sec', 1.5))
+        # [보완] 많이 흔들수록 속도 줄이는 정도(0~1)
+        self.lost_slowdown = float(self.params_dict.get('lost_slowdown', 0.4))
+        self._lost_start_time = None
+        self._lost_dir = 0.0
+        self._last_cmd_steering = 0.0
         self.steering_kp = float(self.params_dict.get('steering_kp', 0.75))
+        # [중앙선 유지] D항 게인. 오차 '변화율'을 보고 이탈 전에 미리 꺾어 중앙을 계속 문다.
+        self.steering_kd = float(self.params_dict.get('steering_kd', 0.8))
         self.max_steering = float(self.params_dict.get('max_steering', 0.7))
+        # PD 제어용: 직전 프레임의 중앙선 이탈량(error). D항 계산에 사용.
+        self._last_error = 0.0
         self.debug_view = bool(self.params_dict.get('debug_view', False))
         self.auto_hardcode_when_lane_lost = bool(
             self.params_dict.get('auto_hardcode_when_lane_lost', False)
         )
+
+        # 조이스틱 비상정지(E-stop): 수동주행처럼 게임패드 X버튼으로 언제든 정지.
+        # joystick_node 가 latch 한 e_stop_en=True 를 받으면 자율주행 중에도 즉시 멈춘다.
+        self.enable_joystick_estop = bool(self.params_dict.get('enable_joystick_estop', True))
+        self.joystick_topic = str(self.params_dict.get('joystick_topic', '/joystick'))
+        self.estop_latched = False
 
         self.image_sub = self.create_subscription(
             CompressedImage,
@@ -107,6 +160,22 @@ class DriveNode(Node):
             self.turn_sign_callback,
             1,
         )
+
+        if self.enable_joystick_estop and _HAS_JOYSTICK_MSG:
+            self.joystick_sub = self.create_subscription(
+                JoystickMsg,
+                self.joystick_topic,
+                self.joystick_callback,
+                1,
+            )
+            self.get_logger().info(
+                f'Joystick E-stop enabled on {self.joystick_topic} (press X to stop).'
+            )
+        elif self.enable_joystick_estop and not _HAS_JOYSTICK_MSG:
+            self.get_logger().warn(
+                'enable_joystick_estop=true 이지만 joystick_msgs 를 import 하지 못했습니다. '
+                'E-stop 없이 주행합니다.'
+            )
 
         self.debug_lane_error_pub = self.create_publisher(Float32, '/debug/lane_error', 1)
         self.state_pub = self.create_publisher(String, '/drive/state', 1)
@@ -141,6 +210,13 @@ class DriveNode(Node):
     def obstacle_callback(self, msg: Bool):
         self.state_machine.update_obstacle(msg.data)
 
+    def joystick_callback(self, msg):
+        # control_node 와 동일하게 latch: 한 번 걸리면 재시작 전까지 계속 정지.
+        if bool(msg.e_stop_en) and not self.estop_latched:
+            self.estop_latched = True
+            self.motor.stop()
+            self.get_logger().warning('E-STOP latched by joystick. Motor stopped until restart.')
+
     def turn_sign_callback(self, msg: String):
         self.state_machine.update_turn_sign(msg.data)
         # 필요 시 표지판을 조건으로 하드코딩 미션을 시작합니다.
@@ -157,6 +233,12 @@ class DriveNode(Node):
         return frame
 
     def image_callback(self, msg: CompressedImage):
+        # 비상정지가 걸려 있으면 어떤 명령도 내리지 않고 정지 유지.
+        if self.estop_latched:
+            self.motor.stop()
+            self.state_pub.publish(String(data='ESTOP'))
+            return
+
         try:
             frame = self._decode_compressed_image(msg)
         except Exception as exc:
@@ -193,11 +275,72 @@ class DriveNode(Node):
         if state in (TRAFFIC_RED_STOP, OBSTACLE_STOP):
             return 0.0, 0.0
 
-        if state == LANE_LOST:
-            return clamp(self.lost_lane_speed), 0.0
+        if state != LANE_LOST:
+            # 로스트 상태에서 벗어나면 탐색 상태 리셋(재발견 즉시 정상 복귀)
+            self._lost_start_time = None
 
-        steering = clamp(self.steering_kp * lane_error, -self.max_steering, self.max_steering)
+        if state == LANE_LOST:
+            if not self.lost_lane_recovery:
+                return clamp(self.lost_lane_speed), 0.0
+
+            now = time.time()
+            if self._lost_start_time is None:
+                # 로스트 시작 순간의 마지막 차선 방향을 고정 기억.
+                self._lost_start_time = now
+                if lane_error > 0.02:
+                    self._lost_dir = 1.0          # 차선이 오른쪽에 있었음
+                elif lane_error < -0.02:
+                    self._lost_dir = -1.0         # 왼쪽
+                elif self._lost_dir == 0.0:
+                    self._lost_dir = 1.0          # 정보 없으면 기본 오른쪽부터
+
+            t = now - self._lost_start_time
+
+            # [안전1] 너무 오래 못 찾으면 완전 정지(벽/코스이탈 방지)
+            if t > self.lost_stop_timeout_sec:
+                return 0.0, 0.0
+
+            # [안전2] 진폭 램프업: 처음엔 아주 작게(급출발 방지)
+            ramp = min(1.0, t / max(1e-3, self.lost_search_ramp_sec))
+            # [보완] 시간 지날수록 스윕을 서서히 넓힘(상한 lost_search_max_amp)
+            widen = min(1.0, t / max(1e-3, self.lost_widen_sec))
+            cur_amp = self.lost_search_amp + (self.lost_search_max_amp - self.lost_search_amp) * widen
+
+            # 좌우 왕복 위상 (-1 ~ 1). +면 우측 조향, -면 좌측 조향.
+            phase = math.sin(2.0 * math.pi * t / max(1e-3, self.lost_search_period_sec))
+
+            # [안전3] 마지막 차선 쪽으로 편향: 그쪽 스윕은 크게, 반대쪽은 away_ratio 만큼만.
+            same_side = (phase * self._lost_dir) > 0
+            amp = cur_amp if same_side else (cur_amp * self.lost_search_away_ratio)
+            sweep = phase * amp * ramp  # 정규화된 스윕(-1~1 범위)
+
+            # [보완] 스윕 중심을 '잃기 직전 조향'으로 -> 커브 중 놓쳐도 그 방향으로 돌며 탐색
+            center = self._last_cmd_steering * self.lost_center_hold
+
+            # [안전4] 항상 max_steering 안으로 제한
+            steering = clamp(
+                center + sweep * self.max_steering,
+                -self.max_steering,
+                self.max_steering,
+            )
+            # [안전5] 저속 전진 + 많이 흔들수록 감속(옆으로 튀는 것 방지)
+            throttle = clamp(self.lost_lane_speed * (1.0 - self.lost_slowdown * abs(sweep)))
+            return throttle, steering
+
+        # ---- 중앙선 유지 PD 제어 ----
+        # P: 지금 중앙선에서 벗어난 만큼 꺾는다.
+        # D: 벗어나는 '속도'를 보고 미리 반대로 꺾어, 크게 이탈하기 전에 잡고 중앙을 계속 문다.
+        #    (P만 쓰면 많이 벗어난 뒤에야 세게 꺾어서 늦고 좌우로 불안정해짐)
+        d_error = clamp(lane_error - self._last_error, -0.3, 0.3)  # 프레임당 변화(스파이크 제한)
+        self._last_error = lane_error
+
+        steering = clamp(
+            self.steering_kp * lane_error + self.steering_kd * d_error,
+            -self.max_steering,
+            self.max_steering,
+        )
         throttle = clamp(self.base_speed)
+        self._last_cmd_steering = steering  # 로스트 시 스윕 중심으로 사용
         return throttle, steering
 
     def destroy_node(self):

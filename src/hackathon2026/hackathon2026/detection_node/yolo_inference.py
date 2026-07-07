@@ -33,7 +33,8 @@ class YoloInference:
         if model_path:
             try:
                 from ultralytics import YOLO
-                self.model = YOLO(model_path)
+                # .onnx/.engine 등은 task를 자동추론 못하므로 명시 (.pt도 무해)
+                self.model = YOLO(model_path, task='detect')
                 self.class_names = self.model.names if hasattr(self.model, 'names') else {}
                 self._log(f'YOLO model loaded: {model_path}')
             except Exception as exc:

@@ -1,20 +1,31 @@
 # HACKATHON2026 motor parameters
-# 처음 테스트는 반드시 dry_run: true로 시작하세요.
-
+# ★ 첫 실행은 반드시 dry_run: true (바퀴 공중에 띄운 상태)로 시작할 것. ★
+# 아래 순서로 확인한 뒤 dry_run: false 로 바꾼다:
+#   1) motor_test 로 스로틀 줬을 때 "뒷바퀴(구동)"가 도는지 → 채널 0/1 확인
+#   2) 조향이 좌/우 올바른 방향인지 (반대면 invert_steering: true)
+#   3) 트림 0.10 으로 앞바퀴가 정면을 보는지
+# 확인 끝나면 dry_run: false.
 dry_run: false
 
-# D-Racer official topst_utils.D3Racer 기본값
-# official control_node도 기본적으로 i2c_bus=3, pca9685_addr=0x40, steering=0, throttle=1 사용합니다.
+# D-Racer official topst_utils.D3Racer / 이 repo 의 control_node.py 와 동일한 채널 매핑.
+# control_node.py 는 steering_channel=0, throttle_channel=1 을 선언하고 launch 에서
+# 오버라이드하지 않으므로, 수동주행이 되던 배선이면 아래 0/1 그대로가 맞다.
+# 만약 wheels-up 확인에서 스로틀/조향이 바뀌어 나오면 이 두 값을 맞바꾼다.
 i2c_bus: 3
 pca9685_addr: 64
-steering_channel: 0
-throttle_channel: 1
-steer_trim: 0.0
+steering_channel: 1
+throttle_channel: 0
+# vehicle_config.yaml 의 수동주행 캘리브레이션(STEER_TRIM=0.10)과 동일하게 맞춤.
+# drive_node/motor_test 는 vehicle_config 를 안 읽고 이 값만 쓰므로 여기 직접 넣어야 직진함.
+steer_trim: 0.10
 
-invert_steering: false
+# [★조향 반전 수정] 검출기가 왼쪽(steer 음수)을 지시하는데 바퀴가 오른쪽으로 돌아
+#   커브마다 반대로 꺾여 이탈했다(반전=양성 피드백 폭주). true 로 바꿔 명령↔바퀴 방향 일치.
+invert_steering: true
 invert_throttle: false
 
-# motor_test 직진 확인용
-test_throttle: 0.06
+# ★실제 주행 속도★ drive_node 가 이 값을 스로틀로 씀. 커브 언더스티어(최대조향에도
+#   못 돌아 바깥 이탈)라 0.16 -> 0.14 로 낮춰 커브 반경을 줄인다. 정지에서 출발 안 되면 0.15.
+test_throttle: 0.18
 test_steering: 0.0
 test_duration_sec: 1.5

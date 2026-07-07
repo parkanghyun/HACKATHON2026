@@ -183,6 +183,23 @@ class CameraNode(Node):
             cap.release()
             self.get_logger().warning(f'Failed to open candidate pipeline: {candidate_pipeline}')
 
+        # GStreamer 파이프라인이 모두 실패하면 OpenCV(V4L2)로 직접 연다.
+        self.get_logger().warning('All GStreamer pipelines failed. Falling back to OpenCV V4L2.')
+        cap = cv2.VideoCapture(self.camera_device, cv2.CAP_V4L2)
+        if cap.isOpened():
+            try:
+                cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.image_width)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.image_height)
+                cap.set(cv2.CAP_PROP_FPS, 30)
+            except Exception as exc:
+                self.get_logger().warning(f'Failed to set capture props: {exc}')
+            self.cap = cap
+            self.pipeline = 'opencv-v4l2'
+            self.get_logger().info(f'Camera capture opened with OpenCV V4L2: {self.camera_device}')
+            return True
+        cap.release()
+
         self.cap = None
         self.pipeline = None
         return False

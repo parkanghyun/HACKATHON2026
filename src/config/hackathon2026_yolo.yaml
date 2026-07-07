@@ -1,8 +1,31 @@
 # HACKATHON2026 yolo_node parameters
 
 image_topic: /camera/image/compressed
-model_path: models/yolo/best.pt
+# ARM CPU 보드용: torch(best.pt) 대신 ONNX 사용 (약 2.4배 빠름, 2.45fps @ imgsz 320)
+# best.pt로 되돌리려면 아래를 models/yolo/best.pt 로 바꾸면 됨(느림).
+model_path: models/yolo/best.onnx
 confidence_threshold: 0.50
-image_size: 640
+image_size: 320
 skip_frame: 3
 fallback_color_detection: true
+
+# --- ArUco 마커 정지 ---
+# 마커가 보이면 정지(/detection/obstacle=True), 사라지면 timeout 후 출발.
+# 마커 ID는 구분하지 않음(아무 마커나 정지). 실측 결과 우리 마커는 6X6, ID=3.
+aruco_enabled: true
+aruco_dictionary: 6X6_50
+# 정지로 인정할 최소 마커 크기(px, 화면상 변 길이). 0이면 디코딩되는 모든 마커에 정지.
+# 더 가까이 왔을 때만 멈추게 하려면 값을 올린다(예: 60).
+aruco_min_marker_px: 0
+# loose 판단: 정식 디코딩(정확한 ID)에 실패해도 "마커처럼 생긴 사각형"이
+# aruco_min_confidence 이상이면 정지. 흐린/각도진 마커도 잡지만 오검출 가능성 있음.
+# 깨끗한 마커만 쓸 거면 aruco_loose: false 로 두면 정식 디코딩만 사용(오검출 0).
+aruco_loose: true
+aruco_min_confidence: 0.6
+# 마커 검출 시 보드 스피커로 삐- 소리(aplay). rising edge에서만, 최소 0.7초 간격.
+aruco_beep: true
+# YOLO의 obstacle 클래스도 정지에 포함할지. best.pt의 obstacle은 마커를 right_sign으로
+# 오분류하는 등 불안정하여 기본값 false(=아루코만으로 정지 판단).
+use_yolo_obstacle: false
+# 헤드리스에서 검출 확인용 디버그 이미지(/detection/debug/compressed) publish 여부.
+publish_debug: false

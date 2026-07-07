@@ -38,6 +38,7 @@ class MotorDriver:
         self.invert_steering = bool(invert_steering)
         self.invert_throttle = bool(invert_throttle)
         self.driver = None
+        self._closed = False   # close() 후 재-stop 방지
 
         if not self.dry_run:
             try:
@@ -60,6 +61,10 @@ class MotorDriver:
             print(msg)
 
     def set_drive(self, throttle, steering):
+        # 이미 닫힌 뒤에는 아무 것도 하지 않는다(닫힌 I2C 버스 접근 에러 방지).
+        if self._closed:
+            return
+
         throttle = clamp(throttle)
         steering = clamp(steering)
 
@@ -87,8 +92,12 @@ class MotorDriver:
             self._log(f'Failed to stop motor: {exc}')
 
     def close(self):
+        if self._closed:
+            return
         try:
             if self.driver is not None and hasattr(self.driver, 'close'):
                 self.driver.close()
         except Exception:
             pass
+        finally:
+            self._closed = True

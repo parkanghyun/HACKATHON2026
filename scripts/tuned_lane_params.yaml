@@ -1,0 +1,15 @@
+# tune_lane.py 자동 튜닝 결과 (인식 파라미터). drive.yaml 의 lane: 블록에 반영.
+lane:
+  roi_top_ratio: 0.41
+  ref_band_ratio: 0.602
+  white_v_min: 121
+  white_s_max: 65
+  row_gap_ratio: 0.08
+  min_row_white: 5
+  min_cluster_px: 2
+  min_valid_rows: 6
+  min_lane_width_ratio: 0.323
+  default_lane_width_ratio: 0.667
+  error_alpha: 0.422
+  center_alpha: 0.463
+  max_error_step: 0.548
