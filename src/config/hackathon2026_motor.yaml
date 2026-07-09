@@ -29,3 +29,8 @@ invert_throttle: false
 test_throttle: 0.18
 test_steering: 0.0
 test_duration_sec: 1.5
+
+# ★ESC 아밍 시간★ 부팅 후 이 시간만큼 중립을 유지해 ESC 를 완전히 아밍시킨다.
+#   진단: 3초 아밍 후 0.18 콜드점프는 정지모터를 못 깨웠지만(0.25 필요),
+#         5초 아밍 후엔 0.14 에도 돌았다 -> 아밍 부족이 원인. 넉넉히 6초로.
+arm_hold_sec: 6.0

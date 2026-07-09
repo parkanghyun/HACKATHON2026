@@ -40,6 +40,7 @@ from hackathon2026.drive_node.state_machine import (
     OBSTACLE_STOP,
     LANE_LOST,
     HARDCODE_MISSION,
+    START_WAIT,
 )
 from hackathon2026.drive_node.mission_hardcode import HardcodedMission
 from hackathon2026.drive_node.motor_driver import MotorDriver, clamp
@@ -76,7 +77,12 @@ class DriveNode(Node):
         self.image_topic = str(self.params_dict.get('image_topic', '/camera/image/compressed'))
         self.lane_detector = LaneDetector(self.params_dict.get('lane', {}))
         self.state_machine = StateMachine(
-            detection_timeout_sec=float(self.params_dict.get('detection_timeout_sec', 1.0))
+            detection_timeout_sec=float(self.params_dict.get('detection_timeout_sec', 1.0)),
+            # 출발 신호등 로직. 기본 False = 신호등 없이 아밍 끝나면 바로 주행(현재 테스트).
+            # 대회장에선 drive.yaml 에서 start_wait_enabled: true 로 켠다.
+            start_wait_enabled=bool(self.params_dict.get('start_wait_enabled', False)),
+            require_red_before_green=bool(self.params_dict.get('require_red_before_green', True)),
+            green_confirm_frames=int(self.params_dict.get('green_confirm_frames', 3)),
         )
         self.hardcode = HardcodedMission()
         self.motor = MotorDriver(
@@ -90,6 +96,13 @@ class DriveNode(Node):
             invert_steering=bool(self.motor_params.get('invert_steering', False)),
             invert_throttle=bool(self.motor_params.get('invert_throttle', False)),
         )
+
+        # ESC 아밍: motor_test 는 중립 4초 유지 후에야 스로틀을 줘서 바퀴가 돌았다.
+        # drive_node 는 첫 카메라 프레임(기동 후 ~0.1초)에 곧바로 스로틀을 쏴 ESC 가 아밍될
+        # 시간이 없어 차가 안 나갔다. 부팅 후 arm_hold_sec 동안은 중립만 유지해 ESC 를 깨운다.
+        self._boot_time = time.time()
+        self._arm_hold_sec = float(self.motor_params.get('arm_hold_sec', 3.0))
+        self._armed_logged = False
 
         # motor_test 와 동일 원리: 주행 스로틀을 motor.yaml 의 test_throttle 에서 직접 읽는다.
         # (drive.yaml 의 base_speed 대신 -> motor_test 로 검증된 값 그대로 모터에 전달)
@@ -125,6 +138,8 @@ class DriveNode(Node):
         self.max_steering = float(self.params_dict.get('max_steering', 0.7))
         # PD 제어용: 직전 프레임의 중앙선 이탈량(error). D항 계산에 사용.
         self._last_error = 0.0
+        # 분기(fork) 집중 로직이 켜지고 꺼지는 '순간'만 로그로 남기기 위한 직전 상태.
+        self._last_focus_state = 'NORMAL'
         self.debug_view = bool(self.params_dict.get('debug_view', False))
         self.auto_hardcode_when_lane_lost = bool(
             self.params_dict.get('auto_hardcode_when_lane_lost', False)
@@ -239,6 +254,16 @@ class DriveNode(Node):
             self.state_pub.publish(String(data='ESTOP'))
             return
 
+        # ESC 아밍 홀드: 부팅 직후 일정 시간은 중립만 유지해 ESC 가 깨어나게 한다.
+        # (이 홀드가 없으면 ESC 가 아밍 안 돼 어떤 스로틀에도 반응하지 않는다.)
+        if (time.time() - self._boot_time) < self._arm_hold_sec:
+            self.motor.set_drive(0.0, 0.0)
+            self.state_pub.publish(String(data='ARMING'))
+            return
+        if not self._armed_logged:
+            self._armed_logged = True
+            self.get_logger().info('ESC arming hold complete. Driving enabled.')
+
         try:
             frame = self._decode_compressed_image(msg)
         except Exception as exc:
@@ -248,6 +273,21 @@ class DriveNode(Node):
 
         lane = self.lane_detector.detect(frame)
         self.debug_lane_error_pub.publish(Float32(data=float(lane.error)))
+
+        # [분기 로직 가시화] fork(갈림길) 집중 주행이 켜지고 꺼지는 순간만 로그로 남긴다.
+        #   매 프레임이 아니라 '상태 전환' 때만 찍어, 어느 구간에서 fork 로직이 발동했는지
+        #   실주행 로그로 바로 확인할 수 있게 한다. (진입/해제 각각 1줄)
+        if lane.focus_state != self._last_focus_state:
+            if lane.focus_state != 'NORMAL':
+                self.get_logger().info(
+                    f'[FORK] ON  -> {lane.focus_state}  '
+                    f'(err={lane.error:+.2f}, mode={lane.mode}, lane_w={lane.lane_width:.0f}px)'
+                )
+            else:
+                self.get_logger().info(
+                    f'[FORK] OFF -> NORMAL 복귀  (err={lane.error:+.2f})'
+                )
+            self._last_focus_state = lane.focus_state
 
         if self.auto_hardcode_when_lane_lost and (not lane.visible) and (not self.hardcode.active):
             self.hardcode.start('lane_lost_straight')
@@ -272,7 +312,8 @@ class DriveNode(Node):
             output = self.hardcode.update()
             return clamp(output.throttle), clamp(output.steering)
 
-        if state in (TRAFFIC_RED_STOP, OBSTACLE_STOP):
+        if state in (TRAFFIC_RED_STOP, OBSTACLE_STOP, START_WAIT):
+            # START_WAIT: 출발 신호(초록불) 전까지 정지. 스로틀 0(중립)이라 ESC 아밍은 유지된다.
             return 0.0, 0.0
 
         if state != LANE_LOST:
