@@ -1,12 +1,23 @@
 # HACKATHON2026 yolo_node parameters
 
 image_topic: /camera/image/compressed
-# ARM CPU 보드용: torch(best.pt) 대신 ONNX 사용 (약 2.4배 빠름, 2.45fps @ imgsz 320)
-# best.pt로 되돌리려면 아래를 models/yolo/best.pt 로 바꾸면 됨(느림).
-model_path: models/yolo/best.onnx
+# ARM CPU 보드용: torch(best.pt) 대신 경량 ONNX 사용.
+# [2026-07-13 재검증] 예전 노트는 "yolo26 빨강 인식 실패"라 best.onnx(44MB)로 복귀했었으나,
+#   그건 재학습 전 옛 yolo26 얘기다. 오늘 04:03 재학습된 best_yolo26 을 이 보드에서 실측하니:
+#     - 속도: 이 보드 실측 best.onnx 403~545ms(1.8~2.5fps) -> yolo26 103ms(9.7fps). ~4~5배.
+#     - 빨강: run_69 같은 프레임 head-to-head 결과 best.onnx 0.68~0.78 ≈ yolo26 0.54~0.78 로 동등,
+#             초록은 오히려 yolo26 이 더 강함(0.77 -> 0.85~0.96). => 빨강 실패는 재학습으로 해소됨.
+#   (검증은 녹화 run_68/69 기준. 대회장 실물 신호등은 실차에서 한 번 더 확인 권장.)
+#   NCNN 도 시도했으나(best_ncnn_model export 는 됨) 이 보드 ncnn 파이썬 바인딩이 추론 시 segfault -> 보류.
+# best.onnx(느리지만 검증 오래된 것)로 되돌리려면 아래를 models/yolo/best.onnx 로 바꾸면 됨.
+model_path: models/yolo/best_yolo26.onnx
 confidence_threshold: 0.50
 image_size: 320
-skip_frame: 3
+# [2026-07-13] 경량 모델(103ms)이라도 매 프레임(1)은 4코어 보드를 계속 물어 drive(차선/제어)를
+#   굶긴다. 반응↑ 위해 2 로(신호등을 더 자주 봄). green_confirm=1 이라 초록 첫 감지에 즉시 출발,
+#   빨강은 confirm 없이 즉시 정지 -> 반응 지연 ≈ skip(2)*프레임 + 추론(103ms) ≈ 170ms.
+#   조향이 끊기거나(제어 굶음) 실차 CPU 포화면 3~5 로 되돌릴 것. imgsz는 낮추면 빨강 죽으니 320 고정.
+skip_frame: 2
 fallback_color_detection: true
 
 # --- ArUco 마커 정지 (이제 별도 aruco_node가 담당) ---
@@ -23,7 +34,7 @@ aruco_dictionary: 6X6_50
 # 더 가까이 왔을 때만 멈추게 하려면 값을 올린다(예: 60). 값↑=더 가까이 와야 정지(거리 짧아짐).
 # [실측] 디코딩 시작 크기 ~40px. 70 = 그보다 더 가까이 와야 정지(멀리서 잡히는 문제 완화).
 #   너무 멀리서 여전히 잡히면 더 올리고(80~90), 가까이서도 안 멈추면 내린다(50~60).
-aruco_min_marker_px: 100
+aruco_min_marker_px: 60
 # loose 판단: 정식 디코딩(정확한 ID)에 실패해도 "마커처럼 생긴 사각형"이
 # aruco_min_confidence 이상이면 정지. 흐린/각도진 마커도 잡지만 오검출 가능성 있음.
 # 깨끗한 마커만 쓸 거면 aruco_loose: false 로 두면 정식 디코딩만 사용(오검출 0).
@@ -37,3 +48,38 @@ aruco_beep: true
 use_yolo_obstacle: false
 # 헤드리스에서 검출 확인용 디버그 이미지(/detection/debug/compressed) publish 여부.
 publish_debug: false
+
+# ============================================================
+# 신호등(빨강/초록) OpenCV 검출 — traffic_node 가 읽음 (YOLO 대체)
+# ------------------------------------------------------------
+# YOLO 없이 순수 HSV 로 red/green 을 잡아 /detection/traffic_light 로 발행한다.
+# ★빨강은 주행 내내 '상시 정지' 신호라 오탐(헛빨강)이 치명적 -> ROI/면적/우세비교로 막는다.
+#   값은 run_68/69(빨강·초록) + 일반 주행 클립으로 검증해 정한다(scripts/tune_traffic.py).
+# ============================================================
+traffic_enabled: true
+# 매 프레임 검사(=1). 가벼워서 기본 1. 부하 크면 2~3.
+traffic_skip_frame: 1
+# 검사할 화면 영역 [x0,y0,x1,y1] (화면 대비 비율). 신호등이 보이는 곳만 봐서 바닥/트랙의
+#   빨강 오탐을 배제한다. 기본 상단 60%(신호등은 보통 위쪽). ★실측 위치로 좁힐수록 안전.
+traffic_roi_ratio: [0.0, 0.0, 1.0, 0.6]
+# ROI 넓이 대비 '가장 큰 색 덩어리'의 최소 크기. 이하이면 unknown(작은 색 노이즈 무시).
+traffic_min_area_ratio: 0.0015
+# ROI 넓이 대비 '가장 큰 색 덩어리'의 최대 크기(=상한 a). 이보다 크면 넓게 퍼진 것
+#   (바닥 빨강 등)이라 신호등 아님 -> unknown. 신호등 빨강은 작은 덩어리라 [min,max] 밴드에
+#   들어온다. ★바닥 빨강 vs 신호등의 핵심 구분. scripts/tune_traffic.py 로 둘의 크기 분포를
+#   보고 그 사이 값으로 정한다(0.15는 임시 기본값).
+traffic_max_area_ratio: 0.15
+# red/green 중 한쪽이 이 배 이상 커야 그 색으로 확정(애매하면 unknown). 오탐 나면 ↑(예 1.6).
+traffic_dominance: 1.3
+# 색 마스크 open 커널(노이즈 제거). 0=비활성.
+traffic_morph_kernel: 3
+# ---- 빨강 HSV (hue 가 0/180 양끝으로 갈려 두 구간) ----
+traffic_red1_lo: [0, 100, 80]
+traffic_red1_hi: [10, 255, 255]
+traffic_red2_lo: [170, 100, 80]
+traffic_red2_hi: [180, 255, 255]
+# ---- 초록 HSV ----
+traffic_green_lo: [40, 80, 80]
+traffic_green_hi: [85, 255, 255]
+# 헤드리스 디버그 이미지(/detection/traffic_debug/compressed) publish 여부.
+traffic_publish_debug: false

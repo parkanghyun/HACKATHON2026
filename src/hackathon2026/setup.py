@@ -25,6 +25,7 @@ setup(
         'console_scripts': [
             'drive_node = hackathon2026.drive_node.drive_node:main',
             'yolo_node = hackathon2026.detection_node.yolo_node:main',
+            'traffic_node = hackathon2026.detection_node.traffic_node:main',
             'aruco_node = hackathon2026.aruco_node.aruco_node:main',
             'aruco_test = hackathon2026.drive_node.aruco_test:main',
             'motor_test = hackathon2026.drive_node.motor_test:main',

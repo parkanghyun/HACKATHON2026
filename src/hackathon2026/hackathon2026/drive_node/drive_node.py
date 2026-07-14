@@ -83,6 +83,8 @@ class DriveNode(Node):
             start_wait_enabled=bool(self.params_dict.get('start_wait_enabled', False)),
             require_red_before_green=bool(self.params_dict.get('require_red_before_green', True)),
             green_confirm_frames=int(self.params_dict.get('green_confirm_frames', 3)),
+            # [테스트 토글] false 면 신호등(빨강정지/초록출발) 무시하고 차선주행만. 기본 true.
+            traffic_light_enabled=bool(self.params_dict.get('traffic_light_enabled', True)),
         )
         self.hardcode = HardcodedMission()
         self.motor = MotorDriver(
@@ -107,6 +109,18 @@ class DriveNode(Node):
         # motor_test 와 동일 원리: 주행 스로틀을 motor.yaml 의 test_throttle 에서 직접 읽는다.
         # (drive.yaml 의 base_speed 대신 -> motor_test 로 검증된 값 그대로 모터에 전달)
         self.base_speed = float(self.motor_params.get('test_throttle', 0.06))
+        # ---- [적응형 속도] 직진 빠르게 + 커브 자동 감속 ----
+        #   커브 지표로 |steering| 을 쓴다(P+D 합성이라 커브 진입 순간 D항이 먼저 올라 '미리' 감속).
+        #   |steering|=0(직진) -> straight_speed / |steering|=max(급커브) -> curve_speed 로 선형 감속.
+        #   급변 방지 EMA(throttle_alpha)로 속도 변화를 부드럽게. enable=false 면 기존 정속(base_speed).
+        self.adaptive_speed = bool(self.params_dict.get('adaptive_speed_enable', False))
+        self.straight_speed = float(self.params_dict.get('straight_speed', self.base_speed))
+        self.curve_speed = float(self.params_dict.get('curve_speed', self.base_speed))
+        # 감속 곡선 지수(>1 = 직진속도를 더 오래 유지하다 커브에서 급감속 / 1 = 선형).
+        self.curve_slow_gamma = float(self.params_dict.get('curve_slow_gamma', 1.0))
+        # throttle EMA 계수(0~1). 클수록 즉각 반응, 작을수록 부드럽게. 0.35 ≈ 몇 프레임에 걸쳐 변화.
+        self.throttle_alpha = float(self.params_dict.get('throttle_alpha', 0.35))
+        self._throttle_ema = self.straight_speed if self.adaptive_speed else self.base_speed
         # 지그재그 탐색 속도: 주행 스로틀(base_speed) 기준. drive.yaml 로 배수 조절 가능(기본 1.0).
         self.lost_lane_speed = self.base_speed * float(self.params_dict.get('lost_speed_ratio', 1.0))
         # 차선 로스트 시: 멈추지 않고 지그재그(스윕)로 재탐색. 안전장치 다수.
@@ -140,6 +154,11 @@ class DriveNode(Node):
         self._last_error = 0.0
         # 분기(fork) 집중 로직이 켜지고 꺼지는 '순간'만 로그로 남기기 위한 직전 상태.
         self._last_focus_state = 'NORMAL'
+        # [신호등 로그] RUN ALL 에서도 traffic_motor_test 처럼 신호등 반응을 보기 위한 직전 상태.
+        #   매 프레임이 아니라 '값이 바뀌는 순간'만 찍는다(스팸 방지). traffic_callback/image_callback 에서 사용.
+        self._last_traffic_log = 'unknown'
+        self._last_drive_state = None
+        self._last_started_log = None
         self.debug_view = bool(self.params_dict.get('debug_view', False))
         self.auto_hardcode_when_lane_lost = bool(
             self.params_dict.get('auto_hardcode_when_lane_lost', False)
@@ -221,6 +240,15 @@ class DriveNode(Node):
 
     def traffic_callback(self, msg: String):
         self.state_machine.update_traffic_light(msg.data)
+        # [신호등 로그] 감지값이 바뀌는 순간만 찍는다. saw_red/green_streak/started 로
+        #   '왜 아직 출발 안 하는지'(빨강 아직 못 봄, 초록 연속 부족 등)를 실시간으로 알 수 있다.
+        sm = self.state_machine
+        if sm.traffic_light != self._last_traffic_log:
+            self.get_logger().info(
+                f'[신호등] {self._last_traffic_log} -> {sm.traffic_light}  '
+                f'(saw_red={sm._saw_red}, green_streak={sm._green_streak}, started={sm.started})'
+            )
+            self._last_traffic_log = sm.traffic_light
 
     def obstacle_callback(self, msg: Bool):
         self.state_machine.update_obstacle(msg.data)
@@ -297,6 +325,21 @@ class DriveNode(Node):
             hardcode_active=self.hardcode.active,
         )
         throttle, steering = self._compute_drive_command(state, lane.error)
+
+        # [신호등/상태 로그] traffic_motor_test 처럼 상태가 바뀌는 순간만 찍는다.
+        #   출발(START_WAIT 해제) 순간과 빨강정지/주행 전환을 실주행 로그로 바로 확인.
+        sm = self.state_machine
+        if self._last_started_log is False and sm.started is True:
+            self.get_logger().info(
+                f'[출발] START_WAIT 해제 -> 주행 시작 (saw_red={sm._saw_red}, green_streak={sm._green_streak})'
+            )
+        self._last_started_log = sm.started
+        if state != self._last_drive_state:
+            self.get_logger().info(
+                f'[상태] {self._last_drive_state} -> {state}  '
+                f'신호등={sm.traffic_light} throttle={throttle:.2f} steer={steering:+.2f}'
+            )
+            self._last_drive_state = state
 
         self.motor.set_drive(throttle, steering)
         self.state_pub.publish(String(data=state))
@@ -380,8 +423,18 @@ class DriveNode(Node):
             -self.max_steering,
             self.max_steering,
         )
-        throttle = clamp(self.base_speed)
         self._last_cmd_steering = steering  # 로스트 시 스윕 중심으로 사용
+
+        # [적응형 속도] 직진(|steering|≈0)=straight_speed, 급커브(|steering|=max)=curve_speed.
+        if self.adaptive_speed:
+            curve_f = min(1.0, abs(steering) / max(1e-6, self.max_steering))
+            curve_f = curve_f ** self.curve_slow_gamma
+            target = self.straight_speed + (self.curve_speed - self.straight_speed) * curve_f
+            # EMA 로 부드럽게(1프레임 조향 스파이크로 속도가 홱 튀는 것 방지)
+            self._throttle_ema += self.throttle_alpha * (target - self._throttle_ema)
+            throttle = clamp(self._throttle_ema)
+        else:
+            throttle = clamp(self.base_speed)
         return throttle, steering
 
     def destroy_node(self):

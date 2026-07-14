@@ -26,8 +26,13 @@ class StateMachine:
     def __init__(self, detection_timeout_sec=1.0,
                  start_wait_enabled=False,
                  require_red_before_green=True,
-                 green_confirm_frames=3):
+                 green_confirm_frames=3,
+                 traffic_light_enabled=True):
         self.detection_timeout_sec = float(detection_timeout_sec)
+        # [테스트 토글] False 면 신호등(빨강정지/초록출발)을 완전히 무시하고 차선주행만 한다.
+        #   yolo_node 는 계속 돌아 CPU 부하는 그대로 -> 코어격리/차선주행만 순수 테스트할 때 사용.
+        #   장애물(aruco) 정지는 이 플래그와 무관하게 유지된다.
+        self.traffic_light_enabled = bool(traffic_light_enabled)
         self.traffic_light = 'unknown'
         self.obstacle = False
         self.turn_sign = 'none'
@@ -85,19 +90,21 @@ class StateMachine:
         return self._green_streak >= self.green_confirm_frames
 
     def decide(self, lane_visible=True, hardcode_active=False):
-        # 출발 대기: 아직 출발 전이면 초록불 확정 전까지 무조건 정지(최우선).
-        # 한 번 조건을 만족하면 started 를 래치해 이후엔 이 블록을 건너뛴다.
-        if not self.started:
-            if self._start_ready():
-                self.started = True
-            else:
-                return START_WAIT
+        # [테스트 토글] 신호등 비활성화 시: 출발대기/빨강정지 전부 건너뛴다(차선주행만).
+        if self.traffic_light_enabled:
+            # 출발 대기: 아직 출발 전이면 초록불 확정 전까지 무조건 정지(최우선).
+            # 한 번 조건을 만족하면 started 를 래치해 이후엔 이 블록을 건너뛴다.
+            if not self.started:
+                if self._start_ready():
+                    self.started = True
+                else:
+                    return START_WAIT
 
         if hardcode_active:
             return HARDCODE_MISSION
         if self._detection_is_fresh() and self.obstacle:
             return OBSTACLE_STOP
-        if self._detection_is_fresh() and self.traffic_light == 'red':
+        if self.traffic_light_enabled and self._detection_is_fresh() and self.traffic_light == 'red':
             return TRAFFIC_RED_STOP
         if not lane_visible:
             return LANE_LOST

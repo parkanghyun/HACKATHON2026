@@ -109,6 +109,13 @@ class ArucoTestNode(Node):
 
         self._prev_state = None
 
+        # ---- [하드코딩 정시정지] 마커를 "보자마자" 이 시간(초)만큼 무조건 정지 ----
+        #   대회 요구: 마커 사라질 때까지가 아니라, 보이는 순간 2~3초 딱 멈춘다.
+        #   원하는 값으로 조정(2.0~3.0 권장). 마커가 계속 보여도 이 시간이 지나면 다시 주행.
+        self._marker_stop_sec = 2.5
+        self._stop_until = 0.0          # 이 시각(time.time()) 전까지는 무조건 정지
+        self._marker_seen_prev = False  # 마커를 "새로" 본 순간(rising edge) 판정용
+
         self.image_sub = self.create_subscription(CompressedImage, self.image_topic, self.image_callback, qos)
         self.obstacle_sub = self.create_subscription(Bool, '/detection/obstacle', self.obstacle_callback, 1)
 
@@ -137,7 +144,16 @@ class ArucoTestNode(Node):
         return {}
 
     def obstacle_callback(self, msg: Bool):
-        self.state_machine.update_obstacle(msg.data)
+        seen = bool(msg.data)
+        self.state_machine.update_obstacle(seen)   # 기존 동작 유지(state_machine 최신화)
+
+        # [하드코딩 정시정지] 마커를 "새로" 본 순간(rising edge)에만 정지 타이머를 건다.
+        #   이미 보고 있는 동안(True 유지)엔 다시 걸지 않으므로 정지시간이 무한정 늘지 않는다.
+        #   -> "보자마자 self._marker_stop_sec 초 정지" 가 딱 한 번 걸린다.
+        if seen and not self._marker_seen_prev:
+            self._stop_until = time.time() + self._marker_stop_sec
+            self.get_logger().info(f'마커 감지 -> {self._marker_stop_sec:.1f}s 정지 시작(래치).')
+        self._marker_seen_prev = seen
 
     def _decode_compressed_image(self, msg: CompressedImage):
         raw_data = np.frombuffer(msg.data, dtype=np.uint8)
@@ -163,9 +179,28 @@ class ArucoTestNode(Node):
             return
 
         lane = self.lane_detector.detect(frame)
-        state = self.state_machine.decide(lane_visible=lane.visible)
 
+        # ===== [기존 방식 - 보존용 주석 / 지우지 말 것] =========================
+        # 마커가 "보이는 동안" 계속 정지하고, 사라지면(obstacle=False) 즉시 다시 주행.
+        # 되돌리려면 아래 두 줄 주석을 풀고, 밑의 [현재 방식] 블록을 주석 처리하면 된다.
+        #     state = self.state_machine.decide(lane_visible=lane.visible)
+        #     throttle, steering = self._compute_command(state, lane.error)
+        # ======================================================================
+
+        # ===== [현재 방식 - 하드코딩 정시정지] =================================
+        # 마커를 "보자마자" self._marker_stop_sec 초 동안 무조건 정지하고,
+        # 그 시간이 지나면 마커가 아직 보여도 다시 주행한다.
+        # (정지 래치는 obstacle_callback 의 rising edge 에서 self._stop_until 로 걸림)
+        now = time.time()
+        if now < self._stop_until:
+            state = OBSTACLE_STOP          # 래치된 정지 시간 동안 정지
+        elif not lane.visible:
+            state = LANE_LOST              # 차선 안 보이면 안전 정지
+        else:
+            state = NORMAL_DRIVE           # 그 외엔 라인트레이싱 주행(마커 보여도 주행)
         throttle, steering = self._compute_command(state, lane.error)
+        # ======================================================================
+
         self.motor.set_drive(throttle, steering)
 
         self._log_transition(state, throttle, steering)
@@ -194,7 +229,7 @@ class ArucoTestNode(Node):
         self._prev_state = state
         t = time.time() - self._boot_time
         if state == OBSTACLE_STOP:
-            self.get_logger().info(f'[{t:6.1f}s] 🔴 STOP  마커 감지 -> 정지')
+            self.get_logger().info(f'[{t:6.1f}s] 🔴 STOP  마커 감지 -> {self._marker_stop_sec:.1f}s 정지')
         elif state == NORMAL_DRIVE:
             self.get_logger().info(f'[{t:6.1f}s] 🟢 DRIVE 주행 (throttle={throttle:.2f}, steer={steering:.2f})')
         elif state == LANE_LOST:

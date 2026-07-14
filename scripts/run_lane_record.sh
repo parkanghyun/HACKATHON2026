@@ -17,6 +17,47 @@ cd ~/HACKATHON2026 || exit 1
 colcon build --symlink-install || exit 1
 source install/setup.bash
 
+# ── [카메라 충돌 방지 가드] ──────────────────────────────────────────
+#   D-Racer-Kit 대시보드(opencv_node) 나 이전 실행의 잔여 camera_node 가
+#   /dev/video 를 붙잡고 있으면, 이번 camera_node 가 장치를 못 열어
+#   프레임 0 -> drive_node 콜백 미실행 -> "모터가 안 도는" 증상이 생긴다.
+#   (부모 launch 만 죽이면 자식 노드가 고아로 남아 카메라를 계속 문다 -> 자식까지 정리)
+#   그래서 주행을 시작하기 전에 카메라를 점유하는 경쟁 프로세스를 확실히 종료한다.
+#   패턴은 실행 파일 경로 조각으로 지정해, 소스 파일을 편집 중인 에디터는 건드리지 않는다.
+CAM_HOLDERS=(
+  'dashboard.launch.py'          # D-Racer-Kit 대시보드 (부모 launch)
+  'lib/opencv/opencv_node'       #  └ 카메라를 직접 점유하는 노드 (핵심 원인)
+  'lib/monitor/monitor_node'     #  └ 대시보드 노드
+  'lib/battery/battery_node'     #  └ 배터리 노드
+  'lib/camera/camera_node'       # 이전 실행에서 남은 우리 camera_node
+  'lib/hackathon2026/drive_node' # 이전 실행에서 남은 우리 drive_node
+)
+free_camera() {
+  local p alive=()
+  for p in "${CAM_HOLDERS[@]}"; do
+    pgrep -f "$p" >/dev/null 2>&1 && alive+=("$p")
+  done
+  [ ${#alive[@]} -eq 0 ] && { echo "[run_lane_record] 카메라 점유 프로세스 없음. OK"; return 0; }
+
+  echo "[run_lane_record] 카메라를 점유 중인 기존 프로세스 정리: ${alive[*]}"
+  for p in "${CAM_HOLDERS[@]}"; do pkill -INT  -f "$p" 2>/dev/null; done
+  sleep 2
+  for p in "${CAM_HOLDERS[@]}"; do pkill -KILL -f "$p" 2>/dev/null; done
+
+  # 장치가 실제로 풀릴 때까지 최대 ~5초 대기
+  local i still
+  for i in 1 2 3 4 5; do
+    still=0
+    for p in "${CAM_HOLDERS[@]}"; do
+      pgrep -f "$p" >/dev/null 2>&1 && still=1
+    done
+    [ "$still" = 0 ] && { echo "[run_lane_record] 카메라 해제 완료."; return 0; }
+    sleep 1
+  done
+  echo "[run_lane_record][경고] 일부 프로세스가 남아 있습니다. 'pgrep -af opencv_node' 로 확인하세요."
+}
+free_camera
+
 echo "[run_lane_record] 카메라 자동 녹화 ON -> recorded_videos/run_*.mp4"
 python3 scripts/record_topic.py &
 REC_PID=$!

@@ -26,7 +26,7 @@ invert_throttle: false
 
 # ★실제 주행 속도★ drive_node 가 이 값을 스로틀로 씀. 커브 언더스티어(최대조향에도
 #   못 돌아 바깥 이탈)라 0.16 -> 0.14 로 낮춰 커브 반경을 줄인다. 정지에서 출발 안 되면 0.15.
-test_throttle: 0.18
+test_throttle: 0.215
 test_steering: 0.0
 test_duration_sec: 1.5
 

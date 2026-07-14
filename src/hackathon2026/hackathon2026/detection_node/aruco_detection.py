@@ -71,6 +71,16 @@ class ArucoStopDetector:
         params.minMarkerPerimeterRate = 0.02
         params.maxMarkerPerimeterRate = 4.0
         params.polygonalApproxAccuracyRate = 0.06
+        # --- [safe 튜닝] 각도/블러 마커 판독률 개선 (녹화 3편 검증) ---
+        #   run_99 619->637, run_100 52->64 (진짜 마커 더 잡음),
+        #   run_101(마커 없음) 0->0 (오검출 안 늘어남). 계산비용 미미(aruco는 가벼움).
+        #   [주의] errorCorrectionRate/border 관대화는 마커 없는 영상에서 헛디코딩(0->51)이
+        #          나와서 일부러 넣지 않았다. 정확도만 높이는 두 가지만 사용한다.
+        # 코너 위치를 서브픽셀로 보정 -> 각지거나 흐릴 때 판독 안정.
+        params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+        params.cornerRefinementWinSize = 5
+        # 셀당 표본 픽셀 상향(기본 4) -> 원근으로 찌그러진 마커 비트 판독 정확도↑.
+        params.perspectiveRemovePixelPerCell = 8
         self.detector = cv2.aruco.ArucoDetector(aruco_dict, params)
 
         self.min_marker_px = max(0, int(min_marker_px))

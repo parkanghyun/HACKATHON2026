@@ -132,6 +132,51 @@ PARAMS = {
     #   숏컷에 들어가는 순간만 왼쪽으로 커밋하고, 들어간 뒤엔 노란 차로를 중앙주행.
     #   0 = 커밋 없이 처음부터 순수 노랑 라인디텍션. 크게↑ = 예전처럼 내내 왼쪽 붙기.
     "fork_commit_frames": 5,
+
+    # ---- 정지선(노란 굵은 가로선) 카운트 -> offset 좌/우 -> 숏컷 탈출 ----
+    # [핵심] 정지선은 '노란색 굵은 가로선'. FOCUS(노랑 전용) 주행 중에만 본다.
+    #   노란 점선/세로 숏컷선과 구분: 한 행의 '가로 연속 노랑 run 폭'이 넓고(width_ratio),
+    #   그런 두꺼운 행이 세로로 여러 줄 연속(min_rows)이며 run 이 꽉 찼을(fill) 때만 정지선.
+    #   세로 숏컷선/점선은 행당 run 폭이 좁고 gap 이 커서 자연히 걸러진다.
+    #   count1 -> 왼쪽으로 잠깐 붙기(계속 노랑주행), count2 -> 오른쪽 붙기 + 흰+노랑 both-lane 복귀(탈출).
+    "stopline_enable": True,
+    # 한 행에서 '정지선 행'으로 인정할 최소 가로 run 폭(화면폭 대비). 숏컷 세로선은 좁아 안 걸림.
+    "stopline_width_ratio": 0.35,
+    # 넓은 run 안에서 이 (화면폭 대비) 간격까지는 한 덩어리로 이어붙임(살짝 끊긴 굵은선 허용,
+    #   점선은 gap 이 커서 안 이어짐).
+    "stopline_gap_ratio": 0.03,
+    # run 이 자기 폭(끝-끝) 대비 이 비율 이상 실제로 채워져 있어야 함(점선 배제, 꽉 찬 굵은선만).
+    "stopline_fill_ratio": 0.6,
+    # 굵기: '정지선 행'이 세로로 (밴드 높이 대비) 이만큼 이상 연속돼야 정지선(굵은 가로선).
+    "stopline_min_rows_ratio": 0.08,
+    # [대각선 정지선 강건화] 차가 기울어진 채 지나면 굵은 가로선이 화면에서 대각선이 되어
+    #   한 행의 가로 run 이 짧아져 width_ratio 문턱을 못 넘고 놓친다(count 들쭉날쭉의 근본원인).
+    #   검출 전 노랑 마스크를 세로로만 이 비율(밴드높이 대비)만큼 dilation 해서 인접 행의
+    #   노랑 x 를 합쳐 대각선을 흡수한다. 세로(가로=1) 팽창이라 x 폭은 안 늘어 세로 숏컷선은
+    #   그대로 걸러진다. 0=비활성(기존 동작). 값↑ = 더 큰 기울기 허용(단, 위/아래 노랑 뭉침
+    #   과다병합 주의). 합성 스윕 커버 각도: 0.12=~10°, 0.18=~15°, 0.22=~20°(세로선 오탐은
+    #   어느 값에서도 0). 25°+ 는 이 방식 한계. 기본 0.18(=15°까지)로 둠.
+    "stopline_tilt_tol_ratio": 0.18,
+    # 오탐 방지: 이만큼 연속 프레임 '정지선 있음'이어야 1개로 확정(rising-edge 카운트).
+    "stopline_confirm_frames": 2,
+    # 진입 직후(fork_commit_frames) 동안은 정지선 카운트 안 함(숏컷 진입부 노랑 뭉침 오탐 방지).
+    "stopline_arm_after_commit": True,
+    # count1=왼쪽(안으로 한 바퀴 더), count2=오른쪽(밖으로 탈출)으로 붙는 양(도로폭 대비).
+    #   center_x 를 이만큼 밀어 hug. [주의] 0.25 는 kp=1.5 와 겹쳐 exit 에서 조향이 포화(0.8)되고
+    #   차선을 놓쳐 그 값이 얼어붙어 좌측 이탈했다(run_24). 0.12 로 낮춰 hug 는 살리되 포화 방지.
+    #   count1/count2 를 따로 주고 싶으면 아래 _count1/_count2 를 쓴다(없으면 이 값으로 폴백).
+    "stopline_offset_ratio": 0.12,
+    # count1(왼쪽, 한 바퀴 더)은 살짝만 붙어 주행 방해 최소화, count2(오른쪽, 탈출)는 지금대로.
+    "stopline_offset_ratio_count1": 0.08,
+    "stopline_offset_ratio_count2": 0.12,
+    # offset 을 유지하는 시간(초). 이 시간 지나면 자동 해제 -> 다시 순수 라인주행.
+    "stopline_hold_sec": 1.2,
+    # [더블카운트 방지] 한 번 카운트하면 이 시간(초) 동안은 다음 카운트 금지(불응기).
+    #   굵은 정지선 하나를 지나며 감지가 깜빡여 count1->count2 가 즉시 터지던 것을 막는다.
+    #   숏컷 한 바퀴 도는 시간보다 짧게, 정지선 통과 순간보다 길게 잡는다(기본 3초).
+    "stopline_refractory_sec": 3.0,
+    # [더블카운트 방지] 카운트 후 정지선이 이만큼 연속 프레임 '없음'이어야 다음 카운트 재무장.
+    "stopline_clear_frames": 5,
 }
 
 
@@ -151,6 +196,8 @@ class LaneResult:
     left_virtual: bool = False
     right_virtual: bool = False
     focus_state: str = "NORMAL"
+    stopline: bool = False          # 이번 프레임 정지선(노란 굵은 가로선) 감지 여부
+    stopline_count: int = 0         # 지금까지 센 정지선 개수
 
 
 class LaneDetector:
@@ -182,9 +229,38 @@ class LaneDetector:
         # FOCUS 가 연속으로 활성인 프레임 수. offset 커밋(왼쪽 노랑 붙기)을 '진입 초반'
         #   fork_commit_frames 동안만 쓰고, 그 뒤엔 노랑을 흰선처럼 라인디텍션 주행시키기 위함.
         self._focus_commit_cnt = 0
+        # [1회성 진입 커밋] 숏컷에 '왼쪽으로 붙어 들어가는' 좌커밋은 주행 중 딱 한 번만.
+        #   FOCUS 가 깜빡이며 재진입할 때마다 _focus_commit_cnt 가 0 으로 리셋돼 좌커밋이
+        #   반복되던 것을 막는다. 첫 진입 커밋창을 다 쓰면 True 로 래치되어 이후엔 재커밋 안 함.
+        self._fork_commit_done = False
         # 색 마스크 캐시(_make_mask 가 채움; 색-사이드 분석용)
         self._last_white = None
         self._last_yellow = None
+
+        # ---- 정지선(노란 굵은 가로선) 카운트/offset 상태 ----
+        self._stopline_prev = False        # 직전 프레임 '정지선 확정' 상태(rising-edge 카운트용)
+        self._stopline_confirm = 0         # 연속 '정지선 있음' 프레임 수
+        self._stopline_count = 0           # 지금까지 센 정지선 개수
+        self._offset_dir = 0.0             # 현재 offset 방향(-1 왼쪽 / +1 오른쪽 / 0 없음)
+        self._offset_mag = 0.0             # 현재 offset 세기(count1/count2 별로 다르게 세팅)
+        self._offset_until = 0.0           # 이 시각(monotonic)까지 offset 유지
+        # count2(두 번째 정지선) 뒤 숏컷 탈출: FOCUS 끄고 흰+노랑 both-lane 라인디텍션으로 복귀 래치.
+        self._exit_shortcut = False
+        # [더블카운트 방지] 한 번 세면 이 시각(monotonic)까지 새 카운트를 막는다(불응기).
+        #   하나의 굵은 정지선이 밴드를 지나며 감지가 깜빡(있음→없음→있음)여도 rising-edge 가
+        #   두 번 잡혀 count1→count2 가 0.2초만에 연달아 터지던 문제를 막는다.
+        self._stopline_lockout_until = -1e9
+        # [더블카운트 방지] 다음 카운트를 세려면 정지선이 '확실히 사라진'(연속 absent) 걸 먼저 봐야 함.
+        self._stopline_absent = 0
+        self._stopline_rearmed = True      # 라인이 충분히 사라져 다음 카운트 준비됨
+
+        # ---- [both-lane 래치] 의도 설계: 양옆(both) 한 번 잡으면 '정지선 전까지 어떤 일이
+        #   있어도 both_lane' 로 간다. 한 줄이 깜빡 사라져도 화면중앙 기준으로 좌/우를 뒤집는
+        #   가상차로(=whipsaw 원인)로 떨어지지 않고, '직전 좌/우 경계 위치(연속성)'로 그 선이
+        #   어느 경계인지 정해 both-lane 중심을 재구성한다. 정지선 카운트가 나면 래치를 푼다.
+        self._both_latched = False
+        self._last_left_x = None           # 마지막 both 프레임의 왼쪽 경계 x(연속성 기준)
+        self._last_right_x = None          # 마지막 both 프레임의 오른쪽 경계 x
 
     def _rebuild_color_ranges(self):
         p = self.p
@@ -236,12 +312,18 @@ class LaneDetector:
         color_gap = max(2, int(w * self.p["fork_color_gap_ratio"]))
         color_min = int(self.p["fork_color_min_px"])
         yellow_cl_full = self._band_clusters(yellow_m, color_gap, color_min)
-        self._update_focus_state(yellow_cl_full, w)
+        if self._exit_shortcut:
+            # [탈출 래치] 두 번째 정지선 이후: FOCUS 재진입을 막고 흰+노랑 both-lane 으로 복귀.
+            #   노랑이 아직 보여도 FOCUS 로 되돌아가지 않는다(숏컷을 완전히 빠져나감).
+            self._focus_state = "NORMAL"
+        else:
+            self._update_focus_state(yellow_cl_full, w)
 
         # [숏컷 = 노랑만 보고 주행] FOCUS(노란선) 중엔 흰선을 빼고 '노랑만' 행분석에 쓴다.
         #   -> 갈림에서 직진 흰 메인선을 물지 않고 노란 숏컷으로 커밋. 조향(중심)은 아래
         #   both-lane/offset 로직이 정한다. NORMAL 이면 예전처럼 흰+노랑 합친 mask 사용.
         focus_active = (self.p.get("fork_focus_enable", True)
+                        and not self._exit_shortcut
                         and self._focus_state in ("FOCUS_LEFT", "FOCUS_RIGHT"))
         analysis_mask = yellow_m if (focus_active and yellow_m is not None) else mask
         # FOCUS 연속 활성 프레임 카운트(진입 초반 offset 커밋 창 판정용).
@@ -249,6 +331,20 @@ class LaneDetector:
             self._focus_commit_cnt += 1
         else:
             self._focus_commit_cnt = 0
+
+        # ---- 정지선(노란 굵은 가로선) 감지 + 카운트 ----
+        #   FOCUS(노랑 전용) 주행 중, 진입 커밋창을 지난 뒤부터만 센다.
+        #   count1 -> 왼쪽 offset, count2 -> 오른쪽 offset + 숏컷 탈출(흰+노랑 both-lane 복귀).
+        stopline_now = False
+        if (self.p.get("stopline_enable", True) and focus_active
+                and yellow_m is not None):
+            commit_win = int(self.p.get("fork_commit_frames", 5))
+            armed = ((not self.p.get("stopline_arm_after_commit", True))
+                     or self._focus_commit_cnt > commit_win)
+            if armed:
+                stopline_now = self._detect_yellow_stopline(
+                    yellow_m, band_top, rh, w)
+        self._update_stopline_count(stopline_now)
 
         both_centers = []      # (center_x, width)
         both_left = []         # (x, y) for debug
@@ -311,7 +407,8 @@ class LaneDetector:
         commit_window = int(self.p.get("fork_commit_frames", 5))
         focus_center = None
         if (focus_active and len(both_centers) < min_rows
-                and self._focus_commit_cnt <= commit_window):
+                and self._focus_commit_cnt <= commit_window
+                and not self._fork_commit_done):
             focus_center = self._focus_center(
                 self._focus_state, yellow_cl_full, None, w)
             # [라인 재탈취 방지] 왼쪽 노랑이 한두 프레임 사라져(1개로 합쳐져) None 이 되면
@@ -322,6 +419,11 @@ class LaneDetector:
                 self._last_focus_center = focus_center
         else:
             self._last_focus_center = None
+
+        # [1회성 래치] 첫 FOCUS 진입에서 좌커밋 창(commit_window)을 다 쓰면 진입 완료로 보고
+        #   이후엔 FOCUS 가 다시 켜져도 좌커밋을 하지 않는다(진입은 딱 한 번).
+        if focus_active and self._focus_commit_cnt > commit_window:
+            self._fork_commit_done = True
 
         # 우선순위: 노랑 양옆(both) > offset 커밋 > 한쪽선 가상중심 > 홀드
         if len(both_centers) >= min_rows:
@@ -341,6 +443,13 @@ class LaneDetector:
             mode = "BOTH_LANES"
             left_found = right_found = True
             self.last_seen_time = now
+            # [래치 ON + 경계 기억] 이후 한 줄만 보여도 이 좌/우 경계 위치를 기준으로
+            #   연속성 판정해 both-lane 중심을 재구성한다(화면중앙 뒤집기 금지).
+            self._both_latched = True
+            if both_left:
+                self._last_left_x = float(np.median([x for x, _ in both_left]))
+            if both_right:
+                self._last_right_x = float(np.median([x for x, _ in both_right]))
 
         elif focus_center is not None:
             # 노랑 양옆이 아직 안 잡힘(갈림 진입) -> 왼쪽 노랑 + offset 으로 좌커밋.
@@ -354,35 +463,37 @@ class LaneDetector:
         elif len(single_x) >= min_rows:
             sx = float(np.median(single_x))
             lw = self._lane_width_guess(w)
-            # [런아웃 방지] 이 한 줄이 '왼쪽 경계'인지 '오른쪽 경계'인지를
-            #   화면 중앙(차량) 기준 + 히스테리시스로 판정한다. last_center(제어 출력)를
-            #   기준으로 쓰지 않으므로, 한 번 틀어도 기준이 따라오지 않아 부호가 정상적으로
-            #   뒤집혀 중앙으로 되돌아온다(와리가리 복원).
-            #   히스테리시스: 선이 중앙을 살짝 넘나들 때 좌/우가 즉시 뒤집혀 중심이
-            #   lane_width 만큼 튀는 것을 막는다(과거 판정 유지, 확실히 넘어야만 전환).
-            h = self.p["single_hysteresis_ratio"] * w
-            if sx < frame_cx - h:
-                side = -1                     # 확실히 왼쪽 -> 왼쪽 경계
-            elif sx > frame_cx + h:
-                side = +1                     # 확실히 오른쪽 -> 오른쪽 경계
-            elif self._single_side != 0:
-                side = self._single_side      # 애매 구간: 직전 판정 유지(채터링 방지)
+            # [의도 설계 반영] 한 줄만 보일 때의 좌/우 판정을 '화면중앙 기준 뒤집기'에서
+            #   두 가지 결정론적 규칙으로 바꾼다(whipsaw 근본 제거).
+            if self._both_latched and self._last_left_x is not None \
+                    and self._last_right_x is not None:
+                # (A) 래치 중: 이 선이 직전 좌/우 경계 중 '더 가까운' 쪽이라고 본다(연속성).
+                #   화면중앙을 넘나들어도 뒤집히지 않고, 커브에서 경계가 이동해도 따라간다.
+                if abs(sx - self._last_left_x) <= abs(sx - self._last_right_x):
+                    center_roi_x = sx + lw / 2.0      # 이 선=왼쪽경계 -> 중심은 오른쪽
+                    right_virtual = True
+                    left_found = True
+                    mode = "LEFT_ONLY_VIRTUAL_RIGHT"
+                    self._last_left_x = sx
+                else:
+                    center_roi_x = sx - lw / 2.0      # 이 선=오른쪽경계 -> 중심은 왼쪽
+                    left_virtual = True
+                    right_found = True
+                    mode = "RIGHT_ONLY_VIRTUAL_LEFT"
+                    self._last_right_x = sx
             else:
-                side = -1 if sx <= frame_cx else +1
-            self._single_side = side
-
-            if side < 0:
-                # 왼쪽 경계만 보임 -> 차로 중심은 그 오른쪽 -> 오른쪽 가상
-                center_roi_x = sx + lw / 2.0
-                right_virtual = True
-                left_found = True
-                mode = "LEFT_ONLY_VIRTUAL_RIGHT"
-            else:
-                # 오른쪽 경계만 보임 -> 차로 중심은 그 왼쪽 -> 왼쪽 가상
-                center_roi_x = sx - lw / 2.0
-                left_virtual = True
-                right_found = True
-                mode = "RIGHT_ONLY_VIRTUAL_LEFT"
+                # (B) 비래치(양옆 잡기 전): '항상 왼쪽 hug' 고정. 이 선을 왼쪽 경계로 보고
+                #   그 오른쪽에 붙어 달린다(single_hug_side=right 로 두면 반대). 뒤집힘 없음.
+                if self.p.get("single_hug_side", "left") == "left":
+                    center_roi_x = sx + lw / 2.0
+                    right_virtual = True
+                    left_found = True
+                    mode = "LEFT_ONLY_VIRTUAL_RIGHT"
+                else:
+                    center_roi_x = sx - lw / 2.0
+                    left_virtual = True
+                    right_found = True
+                    mode = "RIGHT_ONLY_VIRTUAL_LEFT"
             lane_w_now = lw
             visible = True
             self.last_seen_time = now
@@ -400,6 +511,20 @@ class LaneDetector:
                 center_roi_x = None
                 visible = False
                 mode = "LOST"
+                # [안전밸브] 진짜로 다 놓쳤으면 래치를 풀어 새로 both 를 잡을 수 있게 한다
+                #   (그래야 실제 이탈 후 엉뚱한 both 재구성에 묶이지 않는다).
+                self._both_latched = False
+                self._last_left_x = self._last_right_x = None
+
+        # ---- 정지선 offset: count1=왼쪽 / count2=오른쪽으로 잠깐 hug ----
+        #   center 계산(both/FOCUS/단선)이 끝난 뒤, 유지시간 안에서만 목표 중심을 좌/우로 민다.
+        #   기존 라인 로직은 그대로 두고 '결과 목표'만 오프셋 -> 정상주행에는 영향 없음.
+        if (center_roi_x is not None and self._offset_dir != 0.0
+                and now < self._offset_until):
+            off = (self._offset_dir
+                   * self._offset_mag
+                   * self._lane_width_guess(w))
+            center_roi_x = float(np.clip(center_roi_x + off, 0, w - 1))
 
         # ---- error 계산 + 스무딩 ----
         if center_roi_x is not None:
@@ -456,6 +581,8 @@ class LaneDetector:
             left_virtual=left_virtual,
             right_virtual=right_virtual,
             focus_state=self._focus_state,
+            stopline=stopline_now,
+            stopline_count=self._stopline_count,
         )
 
     # -----------------------------------------------------------------
@@ -599,6 +726,111 @@ class LaneDetector:
         return float(ref + off)
 
     # -----------------------------------------------------------------
+    def _detect_yellow_stopline(self, yellow_m, band_top, rh, w):
+        """노란 '굵은 가로선'(정지선)만 감지. 노란 세로 숏컷선/점선과 구분한다.
+
+        각 행에서 '가장 넓은 연속 노랑 run'의 끝-끝 폭을 본다.
+          - 폭이 stopline_width_ratio*w 이상이고(가로로 김),
+          - run 이 자기 폭 대비 stopline_fill_ratio 이상 채워졌으면(꽉 참=점선 아님)
+          그 행을 '정지선 행'으로 본다.
+        이런 정지선 행이 세로로 need_rows 이상 연속(굵음)이면 정지선으로 판정한다.
+        세로 숏컷선/점선은 행당 run 폭이 좁아(또는 gap 이 커서) 자연히 걸러진다.
+
+        [대각선 정지선 강건화 - 2026-07-13]
+          차가 기울어진 채 정지선을 지나면 굵은 가로선이 화면에서 '대각선'으로 보인다.
+          그러면 한 행(수평 스캔라인)이 막대를 조금만 가로질러 run 이 짧아지고 min_width
+          문턱을 못 넘어 정지선을 놓친다(=통과마다 잡히는 프레임 수가 들쭉날쭉).
+          → 검출 전 노랑 마스크를 '세로로만'(가로=1 커널) 살짝 dilation 한다. 대각선 막대는
+            인접 행의 x 가 한 행으로 합쳐져 run 이 다시 넓어지고, 세로 숏컷선은 세로 팽창으로
+            x 폭이 안 늘어나 그대로 걸러진다. 폭(tilt_rows)은 stopline_tilt_tol_ratio 로 조절.
+        """
+        if yellow_m is None:
+            return False
+        gap = max(1, int(w * self.p.get("stopline_gap_ratio", 0.03)))
+        min_width = self.p.get("stopline_width_ratio", 0.35) * w
+        fill_need = self.p.get("stopline_fill_ratio", 0.6)
+        need_rows = max(2, int(rh * self.p.get("stopline_min_rows_ratio", 0.08)))
+
+        # 세로 전용 dilation 으로 대각선(기울어진) 정지선 흡수. x 폭은 그대로라 세로선은 안 걸림.
+        m = yellow_m
+        tilt_rows = int(rh * self.p.get("stopline_tilt_tol_ratio", 0.0))
+        if tilt_rows > 0:
+            vker = np.ones((2 * tilt_rows + 1, 1), np.uint8)   # (세로, 가로=1)
+            m = cv2.dilate(yellow_m, vker)
+
+        streak = 0
+        best = 0
+        for y in range(rh - 1, band_top - 1, -1):
+            xs = np.where(m[y] > 0)[0]
+            wide = False
+            if xs.size >= 2:
+                splits = np.where(np.diff(xs) > gap)[0]
+                runs = np.split(xs, splits + 1)
+                widest = max(runs, key=lambda r: (r[-1] - r[0]))
+                span = float(widest[-1] - widest[0] + 1)
+                fill = widest.size / max(1.0, span)
+                if span >= min_width and fill >= fill_need:
+                    wide = True
+            if wide:
+                streak += 1
+                best = max(best, streak)
+            else:
+                streak = 0
+        return best >= need_rows
+
+    # -----------------------------------------------------------------
+    def _update_stopline_count(self, present):
+        """정지선 rising-edge 카운트 + offset/탈출 상태 갱신.
+
+        연속 stopline_confirm_frames 프레임 '있음'이어야 1개로 확정하고,
+        '없음->확정' 전환에서만 count +1(한 정지선 중복 카운트 방지).
+        count1 -> 왼쪽 offset, count2 -> 오른쪽 offset + 숏컷 탈출 래치.
+        """
+        conf = int(self.p.get("stopline_confirm_frames", 2))
+        if present:
+            self._stopline_confirm += 1
+            self._stopline_absent = 0
+        else:
+            self._stopline_confirm = 0
+            self._stopline_absent += 1
+        confirmed = self._stopline_confirm >= conf
+
+        now = time.monotonic()
+        # [재무장] 카운트 후, 정지선이 연속 clear_frames 프레임 '없음'으로 확실히 사라져야
+        #   다음 카운트를 허용한다. (한 정지선의 감지 깜빡임으로 rising-edge 가 다시 잡혀도
+        #   아직 재무장 전이면 카운트하지 않음.)
+        clear_frames = int(self.p.get("stopline_clear_frames", 5))
+        if self._stopline_absent >= clear_frames:
+            self._stopline_rearmed = True
+
+        # [불응기] 한 번 세면 refractory_sec 동안은 새 카운트 금지. 굵은 정지선 하나가
+        #   밴드를 지나며 깜빡여 count1→count2 가 0.2초만에 연달아 터지던 것을 막는다.
+        refractory = float(self.p.get("stopline_refractory_sec", 10.0))
+        lockout = now < self._stopline_lockout_until
+
+        rising = confirmed and not self._stopline_prev
+        if rising and self._stopline_rearmed and not lockout:
+            self._stopline_count += 1
+            self._stopline_lockout_until = now + refractory
+            self._stopline_rearmed = False       # 라인이 사라질 때까지 다음 카운트 잠금
+            # [래치 해제] "양옆 잡으면 정지선 전까지 both_lane" 의 종료 조건 = 정지선.
+            #   여기서 both 래치를 풀어 offset(count1=좌/count2=우) 거동으로 넘어간다.
+            self._both_latched = False
+            self._last_left_x = self._last_right_x = None
+            hold = float(self.p.get("stopline_hold_sec", 1.2))
+            fallback = self.p.get("stopline_offset_ratio", 0.12)
+            if self._stopline_count == 1:
+                self._offset_dir = -1.0          # 왼쪽으로 붙기(계속 노랑 주행)
+                self._offset_mag = float(self.p.get("stopline_offset_ratio_count1", fallback))
+                self._offset_until = now + hold
+            elif self._stopline_count == 2:
+                self._offset_dir = +1.0          # 오른쪽으로 붙기
+                self._offset_mag = float(self.p.get("stopline_offset_ratio_count2", fallback))
+                self._offset_until = now + hold
+                self._exit_shortcut = True       # 흰+노랑 both-lane 라인디텍션으로 복귀
+        self._stopline_prev = confirmed
+
+    # -----------------------------------------------------------------
     def _make_mask(self, roi):
         blurred = cv2.GaussianBlur(roi, (5, 5), 0)
         hsv = cv2.cvtColor(blurred, cv2.COLOR_BGR2HSV)
@@ -718,4 +950,12 @@ class LaneDetector:
         lw = self.lane_width_px if self.lane_width_px else 0
         cv2.putText(result, f"lane_w: {lw:.0f}px", (8, 66),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 2)
+        # 정지선 카운트 / offset 방향(정지선 로직 가시화)
+        if self._stopline_count > 0 or self._offset_dir != 0.0:
+            off_txt = ("L" if self._offset_dir < 0 else
+                       "R" if self._offset_dir > 0 else "-")
+            exit_txt = " EXIT" if self._exit_shortcut else ""
+            cv2.putText(result,
+                        f"stopline: {self._stopline_count}  off:{off_txt}{exit_txt}",
+                        (8, 88), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
         return result
