@@ -8,7 +8,7 @@
 > - `src/hackathon2026/hackathon2026/detection_node/` (`yolo_node.py`, `yolo_inference.py`): 카메라 영상 → `/detection/traffic_light`(red/green), `/detection/turn_sign`(left/right) 발행
 > - 탐지 결과 예시: `cam_shots/yolo_overlay.png`
 >
-> 라인트레이싱·주행 상태 판단·장애물 정지 등 나머지 부분은 팀원들이 맡았습니다.
+> 차선 주행·주행 상태 판단·장애물 회피 등 나머지 주행 로직은 팀원들과 함께 작업했습니다.
 
 ![대회 트랙](KakaoTalk_20260705_144147802_01.png)
 
