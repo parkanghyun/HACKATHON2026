@@ -1,6 +1,16 @@
 # HACKATHON2026 - D-Racer-Kit Based
 
-> 이 저장소는 2026 해커톤 **팀 프로젝트** 코드를 원본 그대로(커밋 이력 포함) 가져온 것입니다. 원본 저장소: https://github.com/danieljyh13-jpg/HACKATHON2026
+> **팀 프로젝트 · 2026 SEA:ME 자율주행 해커톤 (국민대학교 × 폭스바겐그룹코리아)**
+> 원본 저장소: https://github.com/danieljyh13-jpg/HACKATHON2026 (커밋 이력 포함 그대로 가져옴)
+>
+> **박강현 담당: YOLO 객체 탐지**
+> - 신호등·회전 표지판 학습 데이터 수집(`dataset/`)과 YOLO 모델 학습
+> - `src/hackathon2026/hackathon2026/detection_node/` (`yolo_node.py`, `yolo_inference.py`): 카메라 영상 → `/detection/traffic_light`(red/green), `/detection/turn_sign`(left/right) 발행
+> - 탐지 결과 예시: `cam_shots/yolo_overlay.png`
+>
+> 라인트레이싱·주행 상태 판단·장애물 정지 등 나머지 부분은 팀원들이 맡았습니다.
+
+![대회 트랙](KakaoTalk_20260705_144147802_01.png)
 
 출제자 제공 `D-Racer-Kit` 구조를 베이스로 정리한 해커톤용 프로젝트입니다.
 우리가 기존에 잡은 핵심 구조인 `drive_node + detection_node`는 유지하고, 하드웨어 쪽은 공식 `topst_utils.D3Racer`를 사용하도록 맞췄습니다.
