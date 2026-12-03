@@ -1,5 +1,7 @@
 # HACKATHON2026 - D-Racer-Kit Based
 
+> 이 저장소는 2026 해커톤 **팀 프로젝트** 코드를 원본 그대로(커밋 이력 포함) 가져온 것입니다. 원본 저장소: https://github.com/danieljyh13-jpg/HACKATHON2026
+
 출제자 제공 `D-Racer-Kit` 구조를 베이스로 정리한 해커톤용 프로젝트입니다.
 우리가 기존에 잡은 핵심 구조인 `drive_node + detection_node`는 유지하고, 하드웨어 쪽은 공식 `topst_utils.D3Racer`를 사용하도록 맞췄습니다.
 
